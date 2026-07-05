@@ -177,11 +177,69 @@ Manisha automatically uses these tools during conversation when relevant:
 
 ---
 
+## Microsoft Teams Calendar Setup
+
+Manisha can read your real Teams/Outlook meetings and add events. One-time setup:
+
+### Step 1 — Register an app in Azure Portal
+
+1. Go to **portal.azure.com** → sign in with your Microsoft account
+2. Search for **"App registrations"** → click **New registration**
+3. Fill in:
+   - **Name:** `Manisha Assistant`
+   - **Supported account types:** `Accounts in any organizational directory and personal Microsoft accounts`
+   - **Redirect URI:** leave blank
+4. Click **Register**
+5. Copy the **Application (client) ID** — you'll need this
+
+### Step 2 — Add API permissions
+
+1. In your app, go to **API permissions** → **Add a permission**
+2. Choose **Microsoft Graph** → **Delegated permissions**
+3. Search and add:
+   - `Calendars.Read`
+   - `Calendars.ReadWrite`
+   - `User.Read`
+4. Click **Grant admin consent** (or ask your IT admin if on corporate account)
+
+### Step 3 — Enable public client flow
+
+1. Go to **Authentication** → **Advanced settings**
+2. Set **Allow public client flows** to **Yes**
+3. Save
+
+### Step 4 — Add to .env and enable
+
+```env
+TEAMS_CLIENT_ID=your-application-client-id-here
+TEAMS_TENANT_ID=common   # or your Infosys tenant ID
+```
+
+In `config/settings.yaml`:
+```yaml
+teams:
+  enabled: true
+```
+
+### Step 5 — Authenticate (one time only)
+
+```bash
+python main.py --auth-teams
+```
+
+This opens a browser login. After signing in once, the token is cached and Manisha connects automatically on every startup.
+
+> **Infosys / Corporate accounts:** Your IT admin may need to grant consent for the app. Use your org's tenant ID instead of `common` if you get an "unauthorized" error.
+
+---
+
 ## Environment Variables
 
 | Variable | Required | Description |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Yes | Your Claude API key |
+| `TEAMS_CLIENT_ID` | No | Azure app Client ID for Teams calendar |
+| `TEAMS_TENANT_ID` | No | Azure tenant ID (default: `common`) |
 | `MANISHA_USER_NAME` | No | Override user name (default: Kishore) |
 | `MANISHA_VOICE_PROFILE` | No | Override active voice profile |
 | `MANISHA_PERSONALITY` | No | Override personality profile |
@@ -203,6 +261,7 @@ Manisha automatically uses these tools during conversation when relevant:
 ## Roadmap
 
 - [ ] ElevenLabs voice integration (premium quality)
+- [x] Microsoft Teams / Outlook calendar integration
 - [ ] Google Calendar sync
 - [ ] Playwright test suite reviewer
 - [ ] VS Code / Cursor integration

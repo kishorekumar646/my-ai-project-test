@@ -24,6 +24,7 @@ from manisha.core.context import build_morning_brief
 from manisha.core.memory import Memory
 from manisha.skills.calendar import CalendarManager
 from manisha.skills.tasks import TaskManager
+from manisha.skills.teams_calendar import TeamsCalendarManager
 from manisha.voice.listener import Listener
 from manisha.voice.speaker import Speaker
 
@@ -65,7 +66,20 @@ async def run(text_mode: bool = False, no_voice: bool = False) -> None:
         persist_path=PROJECT_ROOT / ".manisha",
     )
     tasks = TaskManager(config.resolve(config.tasks_file))
-    calendar = CalendarManager(config.resolve(config.calendar_file))
+
+    # Use Teams calendar if credentials are configured, otherwise local JSON
+    if config.teams_enabled:
+        console.print("[dim]Connecting to Microsoft Teams calendar...[/dim]")
+        teams_cal = TeamsCalendarManager(
+            client_id=config.teams_client_id,
+            tenant_id=config.teams_tenant_id,
+        )
+        if not teams_cal.is_authenticated():
+            teams_cal.authenticate()
+        calendar = teams_cal
+        console.print("[green]Teams calendar connected.[/green]")
+    else:
+        calendar = CalendarManager(config.resolve(config.calendar_file))
 
     voice_cfg = config.voice.active
     speaker = Speaker(voice=voice_cfg.voice, rate=voice_cfg.rate, pitch=voice_cfg.pitch)
@@ -82,7 +96,6 @@ async def run(text_mode: bool = False, no_voice: bool = False) -> None:
         brain = Brain(config=config, memory=memory, tasks=tasks, calendar=calendar)
     except ValueError as e:
         console.print(f"[bold red]Error:[/bold red] {e}")
-        console.print("Set your ANTHROPIC_API_KEY in a .env file. See .env.example")
         sys.exit(1)
 
     # Morning brief
@@ -181,11 +194,37 @@ async def _voice_loop(
             continue
 
 
+def auth_teams() -> None:
+    """One-time Microsoft Teams authentication flow."""
+    print_banner()
+    config = load_config()
+    if not config.teams_client_id:
+        console.print("[bold red]Error:[/bold red] TEAMS_CLIENT_ID not set in .env file.")
+        console.print("Follow the Azure setup guide in README.md first.")
+        sys.exit(1)
+
+    teams_cal = TeamsCalendarManager(
+        client_id=config.teams_client_id,
+        tenant_id=config.teams_tenant_id,
+    )
+    success = teams_cal.authenticate()
+    if success:
+        console.print("\n[bold green]Teams calendar is now set up![/bold green]")
+        console.print("Run [bold]python main.py --text[/bold] to start Manisha.")
+    else:
+        console.print("\n[bold red]Authentication failed.[/bold red] Check your Client ID and try again.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Manisha — Personal AI Assistant")
     parser.add_argument("--text", action="store_true", help="Text-only mode (no microphone)")
     parser.add_argument("--no-voice", action="store_true", help="Disable TTS output")
+    parser.add_argument("--auth-teams", action="store_true", help="Authenticate with Microsoft Teams (run once)")
     args = parser.parse_args()
+
+    if args.auth_teams:
+        auth_teams()
+        return
 
     asyncio.run(run(text_mode=args.text, no_voice=args.no_voice))
 

@@ -1,9 +1,10 @@
-"""Text-to-speech — edge-tts neural voices with macOS afplay fallback."""
+"""Text-to-speech — edge-tts neural voices, cross-platform audio playback."""
 
 from __future__ import annotations
 
 import asyncio
 import os
+import platform
 import subprocess
 import tempfile
 
@@ -65,13 +66,24 @@ class Speaker:
         self._fallback_engine.runAndWait()
 
     def _play_file(self, path: str) -> None:
-        if os.uname().sysname == "Darwin":
+        system = platform.system()
+        if system == "Darwin":
             subprocess.run(["afplay", path], check=False)
+        elif system == "Windows":
+            try:
+                import pygame
+                pygame.mixer.init()
+                pygame.mixer.music.load(path)
+                pygame.mixer.music.play()
+                while pygame.mixer.music.get_busy():
+                    pygame.time.wait(100)
+                pygame.mixer.quit()
+            except Exception:
+                # Final fallback — Windows built-in player
+                os.startfile(path)
         else:
             # Linux
             subprocess.run(["mpg123", "-q", path], check=False)
-
-    # ── voice listing ─────────────────────────────────────────────────────────
 
     @staticmethod
     async def list_voices(language_prefix: str = "en") -> list[str]:

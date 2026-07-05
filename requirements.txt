@@ -1,5 +1,5 @@
-# Core AI
-anthropic>=0.40.0
+# Core AI — Ollama (local, free, no API key)
+ollama>=0.3.0
 
 # Voice - TTS
 edge-tts>=6.1.9
@@ -30,6 +30,10 @@ typer>=0.9.0
 # Async utilities
 aiofiles>=23.2.0
 httpx>=0.26.0
+
+# Microsoft Teams / Graph API
+msal>=1.28.0
+requests>=2.31.0
 
 # Utilities
 python-dateutil>=2.8.2

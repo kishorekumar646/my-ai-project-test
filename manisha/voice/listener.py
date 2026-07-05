@@ -1,11 +1,7 @@
-"""Speech-to-text — faster-whisper running locally."""
+"""Speech-to-text — faster-whisper running locally, cross-platform."""
 
 from __future__ import annotations
 
-import io
-import queue
-import threading
-import time
 from typing import Optional
 
 import numpy as np
@@ -32,11 +28,13 @@ class Listener:
         silence_threshold: float = 0.01,
         silence_duration: float = 1.5,
         sample_rate: int = 16000,
+        max_record_seconds: int = 30,
     ):
         self.language = language
         self.silence_threshold = silence_threshold
         self.silence_duration = silence_duration
         self.sample_rate = sample_rate
+        self.max_record_seconds = max_record_seconds
         self._model: Optional[WhisperModel] = None
         self._model_size = model_size
         self._device = device
@@ -80,15 +78,14 @@ class Listener:
         text = self._transcribe(audio_chunk.flatten())
         if text is None:
             return False
-        text_lower = text.lower()
-        return any(w in text_lower for w in wake_words)
+        return any(w in text.lower() for w in wake_words)
 
     # ── internals ─────────────────────────────────────────────────────────────
 
     def _record_until_silence(self, max_seconds: int) -> Optional[np.ndarray]:
         chunks: list[np.ndarray] = []
         silent_frames = 0
-        frames_per_chunk = int(self.sample_rate * 0.1)  # 100ms chunks
+        frames_per_chunk = int(self.sample_rate * 0.1)
         silence_frames_needed = int(self.silence_duration / 0.1)
         max_frames = int(max_seconds / 0.1)
 

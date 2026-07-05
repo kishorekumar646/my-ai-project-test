@@ -62,7 +62,7 @@ class UserConfig(BaseModel):
 
 
 class AIConfig(BaseModel):
-    model: str = "claude-sonnet-4-6"
+    model: str = "llama3.1"
     max_tokens: int = 1024
     temperature: float = 0.7
     max_history_turns: int = 20
@@ -73,6 +73,12 @@ class ScreenConfig(BaseModel):
     monitor_index: int = 1
 
 
+class TeamsConfig(BaseModel):
+    enabled: bool = False
+    client_id: str = ""
+    tenant_id: str = "common"
+
+
 class AppConfig(BaseModel):
     manisha: ManishaConfig = ManishaConfig()
     personality: PersonalityConfig = PersonalityConfig()
@@ -81,15 +87,25 @@ class AppConfig(BaseModel):
     user: UserConfig = UserConfig()
     ai: AIConfig = AIConfig()
     screen: ScreenConfig = ScreenConfig()
+    teams: TeamsConfig = TeamsConfig()
     tasks_file: str = "data/tasks.json"
     calendar_file: str = "data/calendar.json"
 
     @property
-    def anthropic_api_key(self) -> str:
-        key = os.getenv("ANTHROPIC_API_KEY", "")
-        if not key:
-            raise ValueError("ANTHROPIC_API_KEY not set in environment or .env file")
-        return key
+    def gemini_api_key(self) -> str:
+        return os.getenv("GEMINI_API_KEY", "")
+
+    @property
+    def teams_client_id(self) -> str:
+        return os.getenv("TEAMS_CLIENT_ID", self.teams.client_id)
+
+    @property
+    def teams_tenant_id(self) -> str:
+        return os.getenv("TEAMS_TENANT_ID", self.teams.tenant_id)
+
+    @property
+    def teams_enabled(self) -> bool:
+        return bool(self.teams_client_id) and self.teams.enabled
 
     def resolve(self, relative_path: str) -> Path:
         return PROJECT_ROOT / relative_path
@@ -110,6 +126,10 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
     raw.pop("logging", None)
 
     cfg = AppConfig(**raw, tasks_file=tasks_file, calendar_file=calendar_file)
+
+    # Teams overrides from env
+    if os.getenv("TEAMS_CLIENT_ID"):
+        cfg.teams.enabled = True
 
     if name := os.getenv("MANISHA_USER_NAME"):
         cfg.user.name = name

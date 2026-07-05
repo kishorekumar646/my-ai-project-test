@@ -1,136 +1,30 @@
-"""The AI brain — Claude API with tool use, prompt caching, and full context."""
+"""The AI brain — Ollama (local, free, no API key needed)."""
 
 from __future__ import annotations
 
-import base64
-import json
+import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
-import anthropic
+import ollama
 
 from manisha.config import AppConfig
 from manisha.core.memory import Memory
 from manisha.personality.profiles import get_system_prompt
-from manisha.skills.calendar import CalendarManager
 from manisha.skills.code_review import get_git_diff, read_file_for_review
 from manisha.skills.tasks import TaskManager
 from manisha.vision.screen import capture_screen
 
-
-TOOLS: list[dict] = [
-    {
-        "name": "get_time",
-        "description": "Get the current time, date, and day of the week.",
-        "input_schema": {"type": "object", "properties": {}, "required": []},
-    },
-    {
-        "name": "read_screen",
-        "description": "Capture and analyze what is currently visible on the user's screen.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "question": {
-                    "type": "string",
-                    "description": "What to look for or analyze in the screenshot.",
-                }
-            },
-            "required": ["question"],
-        },
-    },
-    {
-        "name": "read_file",
-        "description": "Read a file from disk. Use for code review or reading any text file.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Absolute or relative path to the file."}
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "get_git_diff",
-        "description": "Get the current git diff to review recent code changes.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "repo_path": {"type": "string", "description": "Path to the git repository."}
-            },
-            "required": [],
-        },
-    },
-    {
-        "name": "get_tasks",
-        "description": "Get the current task list.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "include_done": {"type": "boolean", "default": False}
-            },
-            "required": [],
-        },
-    },
-    {
-        "name": "add_task",
-        "description": "Add a new task to the task list.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "priority": {"type": "string", "enum": ["low", "normal", "high"], "default": "normal"},
-                "due": {"type": "string", "description": "Optional due date/time string."},
-            },
-            "required": ["title"],
-        },
-    },
-    {
-        "name": "complete_task",
-        "description": "Mark a task as done by its ID or title fragment.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "task_id_or_title": {"type": "string"}
-            },
-            "required": ["task_id_or_title"],
-        },
-    },
-    {
-        "name": "get_calendar",
-        "description": "Get upcoming meetings and events.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "hours_ahead": {"type": "integer", "default": 24}
-            },
-            "required": [],
-        },
-    },
-    {
-        "name": "add_event",
-        "description": "Add a new calendar event.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "start": {"type": "string", "description": "Date/time string, e.g. '2024-01-15 10:00 AM'"},
-                "duration_minutes": {"type": "integer", "default": 60},
-                "description": {"type": "string"},
-            },
-            "required": ["title", "start"],
-        },
-    },
-]
+ACTION_PATTERN = re.compile(r"<action>(.*?)</action>", re.IGNORECASE | re.DOTALL)
 
 
 class Brain:
-    def __init__(self, config: AppConfig, memory: Memory, tasks: TaskManager, calendar: CalendarManager):
+    def __init__(self, config: AppConfig, memory: Memory, tasks: TaskManager, calendar: Any):
         self.config = config
         self.memory = memory
         self.tasks = tasks
         self.calendar = calendar
-        self.client = anthropic.Anthropic(api_key=config.anthropic_api_key)
-        self._system_prompt = get_system_prompt(
+        self._base_system = get_system_prompt(
             user_name=config.user.name,
             assistant_name=config.manisha.name,
             personality=config.personality.profile,
@@ -138,141 +32,115 @@ class Brain:
             response_style=config.personality.response_style,
         )
 
-    def think(self, user_message: str, screen_data: Optional[dict] = None) -> str:
+    def think(self, user_message: str) -> str:
         """Process a user message and return Manisha's response."""
-        self.memory.add_user(user_message)
+        extra = self._gather_extra_context(user_message)
+        full_message = f"{user_message}\n\n{extra}" if extra else user_message
 
-        if screen_data:
-            content = [
-                {"type": "image", "source": {"type": "base64", "media_type": screen_data["media_type"], "data": screen_data["base64"]}},
-                {"type": "text", "text": user_message},
-            ]
-        else:
-            content = user_message
+        self.memory.add_user(full_message)
 
-        messages = self.memory.get_history()[:-1]  # all except last (we'll add content version)
-        messages.append({"role": "user", "content": content})
+        messages = [{"role": "system", "content": self._build_system_with_context()}]
+        messages += self.memory.get_history()
 
-        response_text = self._call_claude(messages)
-        self.memory.add_assistant(response_text)
-        return response_text
-
-    def _call_claude(self, messages: list[dict]) -> str:
-        response = self.client.messages.create(
+        response = ollama.chat(
             model=self.config.ai.model,
-            max_tokens=self.config.ai.max_tokens,
-            system=[
-                {
-                    "type": "text",
-                    "text": self._system_prompt,
-                    "cache_control": {"type": "ephemeral"},  # prompt caching
-                }
-            ],
-            tools=TOOLS,
             messages=messages,
+            options={
+                "temperature": self.config.ai.temperature,
+                "num_predict": self.config.ai.max_tokens,
+            },
         )
 
-        # Handle tool use in a loop
-        while response.stop_reason == "tool_use":
-            tool_results = []
-            for block in response.content:
-                if block.type == "tool_use":
-                    result = self._execute_tool(block.name, block.input)
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": json.dumps(result, ensure_ascii=False),
-                    })
+        raw_text = response["message"]["content"].strip()
+        clean_text = self._execute_actions(raw_text)
+        self.memory.add_assistant(clean_text)
+        return clean_text
 
-            messages = messages + [
-                {"role": "assistant", "content": response.content},
-                {"role": "user", "content": tool_results},
-            ]
+    # ── context builder ───────────────────────────────────────────────────────
 
-            response = self.client.messages.create(
-                model=self.config.ai.model,
-                max_tokens=self.config.ai.max_tokens,
-                system=[
-                    {
-                        "type": "text",
-                        "text": self._system_prompt,
-                        "cache_control": {"type": "ephemeral"},
-                    }
-                ],
-                tools=TOOLS,
-                messages=messages,
-            )
+    def _build_system_with_context(self) -> str:
+        now = datetime.now()
+        pending = self.tasks.get_tasks()
+        upcoming = self.calendar.get_upcoming(hours_ahead=12)
 
-        return self._extract_text(response)
+        task_lines = "\n".join(
+            f"  - [{t['priority'].upper()}] {t['title']}" for t in pending
+        ) or "  (none)"
 
-    def _execute_tool(self, name: str, inputs: dict) -> Any:
-        try:
-            if name == "get_time":
-                now = datetime.now()
-                return {
-                    "time": now.strftime("%I:%M %p"),
-                    "date": now.strftime("%A, %B %d %Y"),
-                    "iso": now.isoformat(),
-                }
+        event_lines = "\n".join(
+            f"  - {e['title']} at {datetime.fromisoformat(e['start']).strftime('%I:%M %p')}"
+            for e in upcoming
+        ) or "  (none)"
 
-            elif name == "read_screen":
-                data = capture_screen(self.config.screen.monitor_index)
-                if data is None:
-                    return {"error": "Screen capture not available. Install mss and Pillow."}
-                return {
-                    "captured": True,
-                    "width": data["width"],
-                    "height": data["height"],
-                    "note": "Screenshot captured. Analyzing...",
-                    "_screen_data": data,
-                }
+        return self._base_system + f"""
+--- LIVE CONTEXT (refreshed each message) ---
+Current time : {now.strftime("%I:%M %p, %A %B %d %Y")}
+Pending tasks:
+{task_lines}
+Upcoming events (next 12h):
+{event_lines}
+----------------------------------------------
 
-            elif name == "read_file":
-                return read_file_for_review(inputs.get("path", ""))
+You can silently take actions by embedding them in your response:
+  <action>add_task: title | priority</action>          priority = low/normal/high
+  <action>complete_task: title fragment</action>
+  <action>add_event: title | YYYY-MM-DD HH:MM | duration_minutes</action>
 
-            elif name == "get_git_diff":
-                diff = get_git_diff(inputs.get("repo_path", "."))
-                return {"diff": diff} if diff else {"diff": None, "note": "No changes found"}
+Strip all <action> tags before the final reply — never show them to the user.
+"""
 
-            elif name == "get_tasks":
-                tasks = self.tasks.get_tasks(include_done=inputs.get("include_done", False))
-                return {"tasks": tasks, "count": len(tasks)}
+    # ── extra context ─────────────────────────────────────────────────────────
 
-            elif name == "add_task":
-                task = self.tasks.add_task(
-                    title=inputs["title"],
-                    priority=inputs.get("priority", "normal"),
-                    due=inputs.get("due"),
+    def _gather_extra_context(self, message: str) -> str:
+        msg_lower = message.lower()
+        parts: list[str] = []
+
+        path_match = re.search(r"[\w./~\\-]+\.\w{1,6}", message)
+        if path_match and any(k in msg_lower for k in ("review", "read", "check", "look at", "open")):
+            result = read_file_for_review(path_match.group())
+            if "content" in result:
+                parts.append(
+                    f"[File: {result['path']} — {result['lines']} lines]\n"
+                    f"```{result['language']}\n{result['content']}\n```"
                 )
-                return {"added": True, "task": task}
+            elif "error" in result:
+                parts.append(f"[Could not read file: {result['error']}]")
 
-            elif name == "complete_task":
-                task = self.tasks.complete_task(inputs["task_id_or_title"])
-                return {"completed": task is not None, "task": task}
+        if any(k in msg_lower for k in ("git diff", "my changes", "what changed")):
+            diff = get_git_diff(".")
+            if diff:
+                parts.append(f"[Git diff]\n```diff\n{diff[:3000]}\n```")
 
-            elif name == "get_calendar":
-                events = self.calendar.get_upcoming(inputs.get("hours_ahead", 24))
-                return {"events": events, "count": len(events)}
+        if any(k in msg_lower for k in ("my screen", "what's on screen", "what do you see")):
+            data = capture_screen(self.config.screen.monitor_index)
+            if data:
+                parts.append("[Screen captured.]")
 
-            elif name == "add_event":
-                event = self.calendar.add_event(
-                    title=inputs["title"],
-                    start=inputs["start"],
-                    duration_minutes=inputs.get("duration_minutes", 60),
-                    description=inputs.get("description", ""),
-                )
-                return {"added": True, "event": event}
+        return "\n\n".join(parts)
 
-            else:
-                return {"error": f"Unknown tool: {name}"}
+    # ── action parser ─────────────────────────────────────────────────────────
 
-        except Exception as e:
-            return {"error": str(e)}
+    def _execute_actions(self, text: str) -> str:
+        actions = ACTION_PATTERN.findall(text)
+        clean = ACTION_PATTERN.sub("", text).strip()
 
-    @staticmethod
-    def _extract_text(response) -> str:
-        parts = []
-        for block in response.content:
-            if hasattr(block, "text"):
-                parts.append(block.text)
-        return " ".join(parts).strip() or "I'm sorry, I didn't get a response. Please try again."
+        for action in actions:
+            action = action.strip()
+            try:
+                if action.startswith("add_task:"):
+                    parts = [p.strip() for p in action[len("add_task:"):].split("|")]
+                    self.tasks.add_task(title=parts[0], priority=parts[1] if len(parts) > 1 else "normal")
+                elif action.startswith("complete_task:"):
+                    self.tasks.complete_task(action[len("complete_task:"):].strip())
+                elif action.startswith("add_event:"):
+                    parts = [p.strip() for p in action[len("add_event:"):].split("|")]
+                    if len(parts) >= 2:
+                        self.calendar.add_event(
+                            title=parts[0],
+                            start=parts[1],
+                            duration_minutes=int(parts[2]) if len(parts) > 2 else 60,
+                        )
+            except Exception:
+                pass
+
+        return clean

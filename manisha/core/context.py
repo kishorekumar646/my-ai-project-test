@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from manisha.skills.calendar import CalendarManager
-    from manisha.skills.tasks import TaskManager
+from typing import Any
 
 
-def build_morning_brief(user_name: str, tasks: "TaskManager", calendar: "CalendarManager") -> str:
+def build_morning_brief(user_name: str, tasks: Any, calendar: Any) -> str:
     """Build a startup context summary that Manisha can use for her opening line."""
     now = datetime.now()
     hour = now.hour
