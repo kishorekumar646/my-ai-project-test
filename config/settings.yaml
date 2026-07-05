@@ -1,0 +1,67 @@
+manisha:
+  name: "Manisha"
+  nickname: "Manu"
+  wake_words:
+    - "hey manu"
+    - "hey manisha"
+    - "manu"
+    - "manisha"
+
+personality:
+  profile: "friendly"       # options: professional | friendly | humorous
+  language: "english"       # options: english | hindi | telugu
+  response_style: "concise" # options: concise | detailed | conversational
+
+voice:
+  engine: "edge-tts"
+  profiles:
+    english_female:
+      voice: "en-US-JennyNeural"
+      rate: "+0%"
+      pitch: "+0Hz"
+    english_india_female:
+      voice: "en-IN-NeerjaNeural"
+      rate: "+5%"
+      pitch: "+0Hz"
+    hindi_female:
+      voice: "hi-IN-SwaraNeural"
+      rate: "+0%"
+      pitch: "+0Hz"
+    telugu_female:
+      voice: "te-IN-ShrutiNeural"
+      rate: "+0%"
+      pitch: "+0Hz"
+  active_profile: "english_female"
+
+stt:
+  model: "small"            # tiny | base | small | medium | large-v3
+  device: "cpu"             # cpu | cuda
+  language: null            # null = auto-detect | en | hi | te
+  vad_filter: true
+  silence_threshold: 0.01
+  silence_duration: 1.5     # seconds of silence to stop recording
+  max_record_seconds: 30
+
+user:
+  name: "Kishore"
+  timezone: "Asia/Kolkata"
+
+ai:
+  model: "claude-sonnet-4-6"
+  max_tokens: 1024
+  temperature: 0.7
+  max_history_turns: 20
+
+screen:
+  capture_on_request: true
+  monitor_index: 1          # 1 = primary monitor
+
+tasks:
+  storage_file: "data/tasks.json"
+
+calendar:
+  storage_file: "data/calendar.json"
+
+logging:
+  level: "INFO"
+  file: "data/manisha.log"

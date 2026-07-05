@@ -1,0 +1,36 @@
+# Core AI
+anthropic>=0.40.0
+
+# Voice - TTS
+edge-tts>=6.1.9
+pygame>=2.5.0
+
+# Voice - STT
+faster-whisper>=1.0.3
+
+# Audio I/O
+sounddevice>=0.4.6
+numpy>=1.24.0
+scipy>=1.11.0
+
+# Screen capture & vision
+mss>=9.0.0
+Pillow>=10.0.0
+
+# Config & data
+pydantic>=2.5.0
+pydantic-settings>=2.2.0
+pyyaml>=6.0.1
+python-dotenv>=1.0.0
+
+# CLI & terminal UI
+rich>=13.7.0
+typer>=0.9.0
+
+# Async utilities
+aiofiles>=23.2.0
+httpx>=0.26.0
+
+# Utilities
+python-dateutil>=2.8.2
+pyperclip>=1.8.2
